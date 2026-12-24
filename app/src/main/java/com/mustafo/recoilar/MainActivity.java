@@ -4,6 +4,8 @@ import android.Manifest;
 import android.content.pm.PackageManager;
 import android.os.Bundle;
 import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
@@ -33,10 +35,13 @@ import com.yandex.mobile.ads.rewarded.RewardedAdEventListener;
 import com.yandex.mobile.ads.rewarded.RewardedAdLoadListener;
 import com.yandex.mobile.ads.rewarded.RewardedAdLoader;
 
+import java.util.ArrayList;
+import java.util.List;
+
 public class MainActivity extends AppCompatActivity {
 
     private static final String GAME_URL = "https://mustafo-artlab.github.io/Recoil-AR/";
-    private static final int CAMERA_REQ_CODE = 101;
+    private static final int PERMISSIONS_REQ_CODE = 101;
 
     private WebView webView;
     private RewardedAdLoader yandexLoader;
@@ -45,13 +50,31 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        // To'liq ekran va o'yin vaqtida ekran o'chmasligi uchun
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        // Reklama SDK larini ishga tushirish
         MobileAds.initialize(this, status -> {});
         yandexLoader = new RewardedAdLoader(this);
 
+        // Kamera va GPS ruxsatlarini birga so'rash
+        List<String> needed = new ArrayList<>();
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
                 != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.CAMERA);
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+                != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.ACCESS_FINE_LOCATION);
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION)
+                != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+        }
+        if (!needed.isEmpty()) {
             ActivityCompat.requestPermissions(this,
-                    new String[]{Manifest.permission.CAMERA}, CAMERA_REQ_CODE);
+                    needed.toArray(new String[0]), PERMISSIONS_REQ_CODE);
         }
 
         FrameLayout root = new FrameLayout(this);
@@ -65,6 +88,7 @@ public class MainActivity extends AppCompatActivity {
         WebSettings ws = webView.getSettings();
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);
+        ws.setGeolocationEnabled(true);
         ws.setMediaPlaybackRequiresUserGesture(false);
 
         webView.setWebViewClient(new WebViewClient());
@@ -73,6 +97,11 @@ public class MainActivity extends AppCompatActivity {
             public void onPermissionRequest(final PermissionRequest request) {
                 runOnUiThread(() -> request.grant(request.getResources()));
             }
+
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                callback.invoke(origin, true, false);
+            }
         });
 
         webView.addJavascriptInterface(new AdsBridge(), "AndroidAds");
@@ -80,12 +109,14 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void notifyRewardEarned() {
-        runOnUiThread(() -> webView.evaluateJavascript("window.onRewardedAdComplete && window.onRewardedAdComplete();", null));
+        runOnUiThread(() -> webView.evaluateJavascript(
+                "window.onRewardedAdComplete && window.onRewardedAdComplete();", null));
     }
 
     private void notifyAdFailed(String message) {
         String safe = message.replace("'", "\\'");
-        runOnUiThread(() -> webView.evaluateJavascript("window.onRewardedAdFailed && window.onRewardedAdFailed('" + safe + "');", null));
+        runOnUiThread(() -> webView.evaluateJavascript(
+                "window.onRewardedAdFailed && window.onRewardedAdFailed('" + safe + "');", null));
     }
 
     private void loadYandexRewarded(String yandexId, Runnable fallbackRunnable) {
@@ -128,7 +159,8 @@ public class MainActivity extends AppCompatActivity {
             }
         });
 
-        yandexLoader.loadAd(new AdRequestConfiguration.Builder(yandexId).build());
+        AdRequestConfiguration config = new AdRequestConfiguration.Builder(yandexId).build();
+        yandexLoader.loadAd(config);
     }
 
     private void loadAdMobRewarded(String admobId, Runnable fallbackRunnable) {
