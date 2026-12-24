@@ -2,7 +2,10 @@ package com.mustafo.recoilar;
 
 import android.Manifest;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.GeolocationPermissions;
@@ -19,6 +22,9 @@ import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.google.android.gms.ads.AdRequest;
 import com.google.android.gms.ads.LoadAdError;
@@ -50,9 +56,22 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // To'liq ekran va o'yin vaqtida ekran o'chmasligi uchun
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        // Oq chiziqchani yo'qotish: panel fonini shaffof, oyna fonini qora qilish
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        getWindow().setStatusBarColor(Color.TRANSPARENT);
+        getWindow().setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            getWindow().setNavigationBarContrastEnforced(false);
+        }
+
+        // O'yin vaqtida ekran o'chmasligi va kamera tirqishi (notch) qismigacha to'liq ochilishi
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(lp);
+        }
 
         // Reklama SDK larini ishga tushirish
         MobileAds.initialize(this, status -> {});
@@ -78,12 +97,16 @@ public class MainActivity extends AppCompatActivity {
         }
 
         FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
         webView = new WebView(this);
+        webView.setBackgroundColor(Color.BLACK);
         root.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
         ));
         setContentView(root);
+
+        getWindow().getDecorView().post(this::hideSystemUI);
 
         WebSettings ws = webView.getSettings();
         ws.setJavaScriptEnabled(true);
@@ -108,15 +131,59 @@ public class MainActivity extends AppCompatActivity {
         webView.loadUrl(GAME_URL);
     }
 
+    // Tepa panel va pastki chiziqchani barcha Android/Xiaomi versiyalarida yashirish
+    @SuppressWarnings("deprecation")
+    private void hideSystemUI() {
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        WindowInsetsControllerCompat controller =
+                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        if (controller != null) {
+            controller.hide(WindowInsetsCompat.Type.systemBars());
+            controller.setSystemBarsBehavior(
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            );
+        }
+
+        View decorView = getWindow().getDecorView();
+        decorView.setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+        );
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        hideSystemUI();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) {
+            hideSystemUI();
+        }
+    }
+
     private void notifyRewardEarned() {
-        runOnUiThread(() -> webView.evaluateJavascript(
-                "window.onRewardedAdComplete && window.onRewardedAdComplete();", null));
+        runOnUiThread(() -> {
+            hideSystemUI();
+            webView.evaluateJavascript(
+                    "window.onRewardedAdComplete && window.onRewardedAdComplete();", null);
+        });
     }
 
     private void notifyAdFailed(String message) {
         String safe = message.replace("'", "\\'");
-        runOnUiThread(() -> webView.evaluateJavascript(
-                "window.onRewardedAdFailed && window.onRewardedAdFailed('" + safe + "');", null));
+        runOnUiThread(() -> {
+            hideSystemUI();
+            webView.evaluateJavascript(
+                    "window.onRewardedAdFailed && window.onRewardedAdFailed('" + safe + "');", null);
+        });
     }
 
     private void loadYandexRewarded(String yandexId, Runnable fallbackRunnable) {
@@ -133,7 +200,9 @@ public class MainActivity extends AppCompatActivity {
                     @Override public void onAdShown() {}
                     @Override public void onAdClicked() {}
                     @Override public void onAdImpression(@Nullable ImpressionData impressionData) {}
-                    @Override public void onAdDismissed() {}
+                    @Override public void onAdDismissed() {
+                        runOnUiThread(() -> hideSystemUI());
+                    }
 
                     @Override
                     public void onAdFailedToShow(@NonNull AdError adError) {
